@@ -4,17 +4,15 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 )
 
 type resource struct {
-	remaining int
+	remaining int64 // use atomic on this field
 }
 
-var lock = make(chan struct{}, 1)
-
+// Operate just calls the function; kept for parity with your structure
 func Operate(f func() error) error {
-	// lock <- struct{}{}
-	// defer func() { <-lock }()
 	return f()
 }
 
@@ -30,35 +28,34 @@ func main() {
 		go func() {
 			defer wg.Done()
 			for {
-				//res.remaining += 1
-				//if res.remaining > 2000 {
-				//	break
-				//}
 				select {
 				case <-ctx.Done():
 					return
 				default:
 				}
+
 				Operate(func() error {
-					fmt.Println("my signal came")
-					if res.remaining >= 2000 {
-						//lock <- struct{}{}
-						cancel()
+					for {
+						cur := atomic.LoadInt64(&res.remaining)
+						if cur >= 2000 {
+							// threshold reached; broadcast stop and exit without increment
+							cancel()
+							return nil
+						}
+						// try to increment atomically
+						if atomic.CompareAndSwapInt64(&res.remaining, cur, cur+1) {
+							if cur+1 >= 2000 {
+								cancel()
+							}
+							return nil
+						}
+						// CAS failed; retry
 					}
-					res.remaining++
-					return nil
+					// unreachable
 				})
 			}
 		}()
 	}
 	wg.Wait()
-	fmt.Println(res.remaining)
+	fmt.Println(atomic.LoadInt64(&res.remaining))
 }
-
-//func (r *resource) useOne() error {
-//
-//}
-//
-//func main() {
-//
-//}
